@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org https://unpkg.com; connect-src 'self' https://tiles.openfreemap.org; worker-src blob:; base-uri 'none'; form-action 'none'">
+  <title>Parent Nearby</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" integrity="sha256-V2sIX92Uh6ZaGSFTKMHghsB85b9toJtmazgG09AI2uk=" crossorigin="">
+  <link rel="stylesheet" href="./app.css">
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script defer src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" integrity="sha256-vpYzxNhw4m+zfxz+XFp3GBZnEUAD6hYgeseFDY2ordE=" crossorigin=""></script>
+  <script defer src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.0/leaflet-maplibre-gl.js" integrity="sha256-RBvM8qxyF0YNxstjLxBNWF2nXjuUHyAIX13AnFNzdLw=" crossorigin=""></script>
+  <script defer src="./crypto.js"></script>
+  <script defer src="./map.js"></script>
+</head>
+<body>
+  <header><div class="brand"><span class="logo" aria-hidden="true">⌖</span> Parent Nearby</div><button type="button" id="lock" hidden>Lock map</button></header>
+  <main>
+    <section class="intro"><div><h1>Parents in your area</h1><p>See approximate locations and contact details parents have chosen to share.</p></div></section>
+    <form id="unlock">
+      <label id="local-file" hidden>Encrypted map file<input type="file" name="snapshot" accept=".json,application/json"></label>
+      <label for="group-password">Group password</label>
+      <div class="password-row">
+        <input type="password" id="group-password" name="password" autocomplete="current-password" required>
+        <button type="button" id="show-password" aria-controls="group-password">Show password</button>
+      </div>
+      <button class="primary" type="submit">Open map</button>
+    </form>
+    <p id="status" role="status"></p>
+    <div class="layout" id="directory" hidden>
+      <section class="map-panel" aria-label="Parent map">
+        <div id="map" aria-label="Map of approximate parent locations"></div>
+        <div class="legend"><span aria-hidden="true"></span> 1-mile circle around an approximate location</div>
+      </section>
+      <aside aria-labelledby="directory-title">
+        <div class="directory-header"><h2 id="directory-title">Parent directory</h2><span id="count"></span></div>
+        <input type="search" id="search" aria-label="Search by name" placeholder="Search by name">
+        <ul id="parents"></ul>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>
