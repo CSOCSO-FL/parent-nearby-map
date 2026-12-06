@@ -41,7 +41,8 @@ aside { padding: 19px; }
 #parents { padding: 0; list-style: none; margin: 12px 0 0; max-height: 520px; overflow: auto; }
 #parents li { padding: 12px 0; border-top: 1px solid var(--border); }
 #parents button { display: flex; width: 100%; align-items: center; gap: 9px; text-align: left; }
-.contacts { padding-left: 12px; display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: .84rem; }
+.contacts { padding-left: 12px; display: grid; gap: 3px; margin-top: 6px; font-size: .84rem; overflow-wrap: anywhere; }
+.contacts:empty { display: none; }
 .avatar { display: inline-grid; place-items: center; border-radius: 50%; width: 28px; height: 28px; background: #e4f2ec; color: #164b41; font-size: 19px; line-height: 1; }
 .map-avatar .avatar { width: 32px; height: 32px; border: 2px solid white; background: var(--teal); color: white; box-shadow: 0 2px 8px #243d3980; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
