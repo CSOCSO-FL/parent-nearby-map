@@ -4,7 +4,7 @@ A password-protected map for cadet parents. It shows a parent’s full first nam
 
 ## Update the map
 
-1. Update your private Google Sheet. Start with the [Sheet template](organizer/Sheet-Template.csv) and enter the full U.S. address in one cell, including the city, state, and ZIP code.
+1. Update your private Google Sheet. Start with the [Sheet template](organizer/Sheet-Template.csv) and enter the full U.S. address in one cell, including the city, state, and ZIP code. For the icon, use **M** for male, **F** for female, or **N** for neutral. A blank icon also uses neutral.
 2. Download the Sheet as a CSV. Download [Map Export](organizer/Map-Export.html), open it in Chrome or Edge, select the CSV, and enter the group password.
 3. In GitHub, replace [`docs/map-data.json`](docs/map-data.json) with the encrypted file that Map Export downloads. The website link stays the same for future updates.
 
