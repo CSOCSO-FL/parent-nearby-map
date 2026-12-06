@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<style>
+body { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; font: 17px/1.5 system-ui, sans-serif; color: #162d32; }
+label { display: block; margin: 1rem 0; font-weight: 650; }
+input { display: block; max-width: 100%; padding: .45rem; font: inherit; }
+button { font: inherit; padding: .45rem .8rem; background: #116355; color: white; border: 0; border-radius: 6px; }
+</style>
+<title>Parent Nearby Map Export</title>
+</head>
+<body>
+<main>
+<h1>Export the parent map</h1>
+<p>Download your private Google Sheet as CSV and select it below. This page processes the file on your computer.</p>
+<p>Use columns named <code>first_name</code>, <code>last_name</code>, <code>latitude</code>, and <code>longitude</code>. Optional columns are <code>icon</code> (woman, man, or person), <code>share_email</code>, and <code>share_phone</code>. Keep unshared contact details in other columns.</p>
+<form id="export">
+<label>Google Sheet CSV<input type="file" name="csv" accept=".csv,text/csv" required></label>
+<label for="export-password">Group password</label>
+<input type="password" id="export-password" name="password" autocomplete="new-password" required>
+<button type="button" id="export-show-password" aria-controls="export-password">Show password</button>
+<button type="submit">Download encrypted map</button>
+</form>
+<p id="status" role="status"></p>
+</main>
+<script>
+"use strict";
+
+const ParentMapCrypto = (() => {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const iterations = 600000;
+  const toText = (bytes) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+  const toBytes = (value) => Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+
+  async function derive(password, salt, algorithm, usages) {
+    const passwordKey = await crypto.subtle.importKey(
+      "raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"],
+    );
+    return crypto.subtle.deriveKey(
+      {name: "PBKDF2", hash: "SHA-256", salt, iterations}, passwordKey, algorithm, false, usages,
+    );
+  }
+
+  async function encrypt(profiles, password) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await derive(password, salt, {name: "AES-GCM", length: 256}, ["encrypt"]);
+    const ciphertext = await crypto.subtle.encrypt(
+      {name: "AES-GCM", iv}, key, encoder.encode(JSON.stringify(profiles)),
+    );
+    return {version: 1, salt: toText(salt), iv: toText(iv), data: toText(new Uint8Array(ciphertext))};
+  }
+
+  async function decrypt(snapshot, password) {
+    if (snapshot.version !== 1) throw new Error("This map file version is unsupported.");
+    const salt = toBytes(snapshot.salt);
+    const iv = toBytes(snapshot.iv);
+    if (salt.length !== 16 || iv.length !== 12) throw new Error("The map file is invalid.");
+    const key = await derive(password, salt, {name: "AES-GCM", length: 256}, ["decrypt"]);
+    const clear = await crypto.subtle.decrypt({name: "AES-GCM", iv}, key, toBytes(snapshot.data));
+    return JSON.parse(decoder.decode(clear));
+  }
+
+  async function offsetKey(password) {
+    return derive(password, encoder.encode("Parent Nearby map offset v1"),
+      {name: "HMAC", hash: "SHA-256", length: 256}, ["sign"]);
+  }
+
+  async function shiftCenter(lat, lon, key) {
+    // Keep the same address shifted consistently across monthly exports.
+    const point = `${lat.toFixed(6)},${lon.toFixed(6)}`;
+    const bytes = await crypto.subtle.sign("HMAC", key, encoder.encode(point));
+    const random = new DataView(bytes);
+    const angle = (random.getUint32(0) / 2 ** 32) * Math.PI * 2;
+    const distance = (50 + (random.getUint32(4) / 2 ** 32) * 50) / 6371000;
+    const radians = Math.PI / 180;
+    const phi = lat * radians;
+    const lambda = lon * radians;
+    const shiftedPhi = Math.asin(Math.sin(phi) * Math.cos(distance)
+      + Math.cos(phi) * Math.sin(distance) * Math.cos(angle));
+    const shiftedLambda = lambda + Math.atan2(Math.sin(angle) * Math.sin(distance) * Math.cos(phi),
+      Math.cos(distance) - Math.sin(phi) * Math.sin(shiftedPhi));
+    return {
+      lat: Number((shiftedPhi / radians).toFixed(5)),
+      lon: Number((((shiftedLambda / radians + 180) % 360 + 360) % 360 - 180).toFixed(5)),
+    };
+  }
+
+  return {encrypt, decrypt, offsetKey, shiftCenter};
+})();
+
+"use strict";
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let quoted = false;
+  let closed = false;
+  const finish = () => {
+    row.push(field.trim());
+    field = "";
+    closed = false;
+  };
+  text = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (quoted) {
+      if (character !== '"') field += character;
+      else if (text[index + 1] === '"') {
+        field += '"';
+        index++;
+      } else {
+        quoted = false;
+        closed = true;
+      }
+    } else if (character === "," || character === "\n") {
+      finish();
+      if (character === "\n") {
+        rows.push(row);
+        row = [];
+      }
+    } else if (character === '"' && !field && !closed) {
+      quoted = true;
+    } else {
+      if (closed || character === '"') throw new Error("This CSV contains an invalid quoted field.");
+      field += character;
+    }
+  }
+  if (quoted) throw new Error("This CSV contains an unclosed quoted field.");
+  finish();
+  rows.push(row);
+  return rows;
+}
+
+function maskSurname(value) {
+  const letters = typeof Intl.Segmenter === "function"
+    ? [...new Intl.Segmenter(undefined, {granularity: "grapheme"}).segment(value)].map((item) => item.segment)
+    : Array.from(value);
+  if (letters.length < 3) return value;
+  return letters[0] + "*".repeat(letters.length - 2) + letters.at(-1);
+}
+
+async function buildProfiles(csv, password) {
+  const [firstRow, ...rows] = parseCsv(csv);
+  const headers = firstRow.map((name) => name.toLowerCase());
+  for (const name of ["first_name", "last_name", "latitude", "longitude"]) {
+    if (!headers.includes(name)) throw new Error(`Missing the ${name} column.`);
+  }
+  if (new Set(headers.filter(Boolean)).size !== headers.filter(Boolean).length) {
+    throw new Error("Give each column a different name.");
+  }
+  const key = await ParentMapCrypto.offsetKey(password);
+  const profiles = [];
+  for (const [index, row] of rows.entries()) {
+    if (!row.some(Boolean)) continue;
+    const value = (name) => row[headers.indexOf(name)] || "";
+    const first = value("first_name");
+    const last = value("last_name");
+    const latitude = value("latitude");
+    const longitude = value("longitude");
+    const lat = Number(latitude);
+    const lon = Number(longitude);
+    if (!first || !last || !latitude || !longitude || !Number.isFinite(lat) || !Number.isFinite(lon)
+        || Math.abs(lat) > 85 || Math.abs(lon) > 180) {
+      throw new Error(`Row ${index + 2} needs a first name, last name, latitude and longitude.`);
+    }
+    const email = value("share_email");
+    const phone = value("share_phone");
+    if ((email && !/^[^\s@]+@[^\s@]+$/.test(email))
+        || (phone && (!/^[+\d(). -]+$/.test(phone) || !/\d/.test(phone)))) {
+      throw new Error(`Check the email or phone number on row ${index + 2}.`);
+    }
+    const icon = value("icon").toLowerCase();
+    profiles.push({
+      name: first + " " + maskSurname(last),
+      ...await ParentMapCrypto.shiftCenter(lat, lon, key),
+      icon: icon === "woman" || icon === "man" ? icon : "person",
+      email, phone,
+    });
+  }
+  return profiles;
+}
+
+if (typeof document !== "undefined") {
+  const form = document.getElementById("export");
+  const status = document.getElementById("status");
+  const show = document.getElementById("export-show-password");
+  const passwordInput = form.elements.password;
+  function showPassword(visible) {
+    passwordInput.type = visible ? "text" : "password";
+    show.textContent = visible ? "Hide password" : "Show password";
+  }
+  show.addEventListener("click", () => showPassword(passwordInput.type === "password"));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    status.textContent = "Preparing encrypted map…";
+    try {
+      const password = form.elements.password.value;
+      const csv = await form.elements.csv.files[0].text();
+      const profiles = await buildProfiles(csv, password);
+      const snapshot = await ParentMapCrypto.encrypt(profiles, password);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot)], {type: "application/json"}));
+      const download = document.createElement("a");
+      download.href = url;
+      download.download = "map-data.json";
+      download.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      form.reset();
+      showPassword(false);
+      status.textContent = `Encrypted ${profiles.length} parent profiles. Upload only map-data.json.`;
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+</script>
+</body>
+</html>
