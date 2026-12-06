@@ -66,13 +66,13 @@ function contactLinks(person) {
   if (person.email) {
     const email = document.createElement("a");
     email.href = "mailto:" + encodeURIComponent(person.email).replace("%40", "@");
-    email.textContent = "Email";
+    email.textContent = person.email;
     links.append(email);
   }
   if (person.phone) {
     const phone = document.createElement("a");
     phone.href = "tel:" + person.phone.replace(/[^+\d]/g, "");
-    phone.textContent = "Call";
+    phone.textContent = person.phone;
     links.append(phone);
   }
   return links;
