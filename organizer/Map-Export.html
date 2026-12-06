@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://geocoding.geo.census.gov; frame-src 'self' about:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <style>
 body { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; font: 17px/1.5 system-ui, sans-serif; color: #162d32; }
 label { display: block; margin: 1rem 0; font-weight: 650; }
@@ -15,8 +15,8 @@ button { font: inherit; padding: .45rem .8rem; background: #116355; color: white
 <body>
 <main>
 <h1>Export the parent map</h1>
-<p>Download your private Google Sheet as CSV and select it below. This page processes the file on your computer.</p>
-<p>Use columns named <code>first_name</code>, <code>last_name</code>, <code>latitude</code>, and <code>longitude</code>. Optional columns are <code>icon</code> (woman, man, or person), <code>share_email</code>, and <code>share_phone</code>. Keep unshared contact details in other columns.</p>
+<p>Download your private Google Sheet as CSV and select it below. This page processes your spreadsheet on your computer. The U.S. Census Geocoder receives street addresses for lookup. Names, contacts, and your password stay on your computer during export.</p>
+<p>Use columns named <code>first_name</code>, <code>last_name</code>, and <code>address</code> (street, city, state, and ZIP code). Optional columns are <code>icon</code> (woman, man, or person), <code>share_email</code>, and <code>share_phone</code>. Keep unshared contact details in other columns.</p>
 <form id="export">
 <label>Google Sheet CSV<input type="file" name="csv" accept=".csv,text/csv" required></label>
 <label for="export-password">Group password</label>
@@ -145,29 +145,96 @@ function maskSurname(value) {
   return letters[0] + "*".repeat(letters.length - 2) + letters.at(-1);
 }
 
-async function buildProfiles(csv, password) {
+function lookupAddress(address) {
+  // The Census endpoint returns JSONP. Run it in an isolated frame with no
+  // access to the spreadsheet, password, or the export page.
+  const url = new URL("https://geocoding.geo.census.gov/geocoder/locations/onelineaddress");
+  url.search = new URLSearchParams({
+    address, benchmark: "Public_AR_Current", format: "jsonp", callback: "deliver",
+  }).toString();
+  const source = url.href.replaceAll("&", "&amp;");
+  return new Promise((resolve, reject) => {
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    frame.setAttribute("sandbox", "allow-scripts");
+    function finish(error, value) {
+      clearTimeout(timer);
+      window.removeEventListener("message", receive);
+      frame.remove();
+      if (error) reject(error);
+      else resolve(value);
+    }
+    function receive(event) {
+      if (event.source !== frame.contentWindow || event.data?.kind !== "parent-map-geocode") return;
+      const matches = event.data.points;
+      if (!Array.isArray(matches)) {
+        finish(new Error("Address lookup is unavailable. Try again shortly."));
+      } else if (matches.length !== 1 || !Number.isFinite(matches[0]?.lat)
+          || !Number.isFinite(matches[0]?.lon)) {
+        finish(new Error("Enter one matching U.S. street address with city, state, and ZIP."));
+      } else {
+        finish(null, matches[0]);
+      }
+    }
+    const timer = setTimeout(() => finish(new Error("Address lookup timed out. Try again.")), 15000);
+    window.addEventListener("message", receive);
+    frame.srcdoc = `<!doctype html><meta charset="utf-8">
+      <script>
+        function deliver(result) {
+          const matches = result?.result?.addressMatches;
+          const points = Array.isArray(matches)
+            ? matches.map(match => ({lat: match.coordinates?.y, lon: match.coordinates?.x}))
+            : null;
+          parent.postMessage({kind: "parent-map-geocode", points}, "*");
+        }
+      <\/script>
+      <script src="${source}" onerror="parent.postMessage({kind:'parent-map-geocode',points:null},'*')"><\/script>`;
+    document.body.append(frame);
+  });
+}
+
+async function buildProfiles(csv, password, report = () => {}, geocode = lookupAddress) {
   const [firstRow, ...rows] = parseCsv(csv);
   const headers = firstRow.map((name) => name.toLowerCase());
-  for (const name of ["first_name", "last_name", "latitude", "longitude"]) {
+  for (const name of ["first_name", "last_name"]) {
     if (!headers.includes(name)) throw new Error(`Missing the ${name} column.`);
   }
   if (new Set(headers.filter(Boolean)).size !== headers.filter(Boolean).length) {
     throw new Error("Give each column a different name.");
   }
+  const hasAddress = headers.includes("address");
+  const hasCoordinates = headers.includes("latitude") && headers.includes("longitude");
+  if (!hasAddress && !hasCoordinates) throw new Error("Missing the address column.");
   const key = await ParentMapCrypto.offsetKey(password);
+  const addressCache = new Map();
   const profiles = [];
   for (const [index, row] of rows.entries()) {
     if (!row.some(Boolean)) continue;
     const value = (name) => row[headers.indexOf(name)] || "";
     const first = value("first_name");
     const last = value("last_name");
-    const latitude = value("latitude");
-    const longitude = value("longitude");
-    const lat = Number(latitude);
-    const lon = Number(longitude);
-    if (!first || !last || !latitude || !longitude || !Number.isFinite(lat) || !Number.isFinite(lon)
-        || Math.abs(lat) > 85 || Math.abs(lon) > 180) {
-      throw new Error(`Row ${index + 2} needs a first name, last name, latitude and longitude.`);
+    const address = value("address");
+    if (!first || !last) throw new Error(`Row ${index + 2} needs a first and last name.`);
+    let lat;
+    let lon;
+    if (address) {
+      report(`Looking up the address on row ${index + 2}…`);
+      const cacheKey = address.toLowerCase().replace(/\s+/g, " ");
+      try {
+        if (!addressCache.has(cacheKey)) addressCache.set(cacheKey, await geocode(address));
+        ({lat, lon} = addressCache.get(cacheKey));
+      } catch (error) {
+        throw new Error(`Row ${index + 2}: ${error.message}`);
+      }
+    } else {
+      const latitude = value("latitude");
+      const longitude = value("longitude");
+      if (!latitude || !longitude) throw new Error(`Row ${index + 2} needs a full street address.`);
+      lat = Number(latitude);
+      lon = Number(longitude);
+    }
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 85 || Math.abs(lon) > 180) {
+      throw new Error(`Row ${index + 2} resolved to an invalid map location.`);
     }
     const email = value("share_email");
     const phone = value("share_phone");
@@ -204,7 +271,8 @@ if (typeof document !== "undefined") {
     try {
       const password = form.elements.password.value;
       const csv = await form.elements.csv.files[0].text();
-      const profiles = await buildProfiles(csv, password);
+      const profiles = await buildProfiles(csv, password, (message) => { status.textContent = message; });
+      status.textContent = "Preparing encrypted map…";
       const snapshot = await ParentMapCrypto.encrypt(profiles, password);
       const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot)], {type: "application/json"}));
       const download = document.createElement("a");
