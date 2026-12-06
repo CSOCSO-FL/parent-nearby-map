@@ -16,7 +16,7 @@ button { font: inherit; padding: .45rem .8rem; background: #116355; color: white
 <main>
 <h1>Export the parent map</h1>
 <p>Download your private Google Sheet as CSV and select it below. This page processes your spreadsheet on your computer. The U.S. Census Geocoder receives street addresses for lookup. Names, contacts, and your password stay on your computer during export.</p>
-<p>Use columns named <code>first_name</code>, <code>last_name</code>, and <code>address</code> (street, city, state, and ZIP code). Optional columns are <code>icon</code> (woman, man, or person), <code>share_email</code>, and <code>share_phone</code>. Keep unshared contact details in other columns.</p>
+<p>Use columns named <code>first_name</code>, <code>last_name</code>, and <code>address</code> (street, city, state, and ZIP code). Optional columns are <code>icon</code> (<code>M</code> for male, <code>F</code> for female, or <code>N</code> for neutral), <code>share_email</code>, and <code>share_phone</code>. Keep unshared contact details in other columns.</p>
 <form id="export">
 <label>Google Sheet CSV<input type="file" name="csv" accept=".csv,text/csv" required></label>
 <label for="export-password">Group password</label>
@@ -242,11 +242,12 @@ async function buildProfiles(csv, password, report = () => {}, geocode = lookupA
         || (phone && (!/^[+\d(). -]+$/.test(phone) || !/\d/.test(phone)))) {
       throw new Error(`Check the email or phone number on row ${index + 2}.`);
     }
-    const icon = value("icon").toLowerCase();
+    const choice = value("icon").toUpperCase();
+    const icon = {M: "man", F: "woman", N: "person", MAN: "man", WOMAN: "woman"}[choice] || "person";
     profiles.push({
       name: first + " " + maskSurname(last),
       ...await ParentMapCrypto.shiftCenter(lat, lon, key),
-      icon: icon === "woman" || icon === "man" ? icon : "person",
+      icon,
       email, phone,
     });
   }
